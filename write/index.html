@@ -73,6 +73,20 @@
                     </div>
                 </div>
 
+                <details class="post-manager" id="post-manager">
+                    <summary>기존 글 수정·삭제</summary>
+                    <div class="post-manager-bar">
+                        <span id="manage-status" role="status"></span>
+                        <button type="button" id="manage-refresh">새로고침</button>
+                    </div>
+                    <ul id="manage-list"></ul>
+                </details>
+
+                <div class="edit-banner" id="edit-banner" hidden>
+                    <span>수정 중: <strong id="edit-title"></strong></span>
+                    <button type="button" id="edit-cancel">수정 취소</button>
+                </div>
+
                 <div class="editor-layout">
                     <form id="post-form" class="editor-form" novalidate>
                         <label>프로젝트

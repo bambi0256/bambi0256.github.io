@@ -116,6 +116,79 @@
     color: #FFDE59;
 }
 
+/* 기존 글 목록 */
+.post-manager,
+.edit-banner {
+    border: 2px solid #FFDE59;
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 20px;
+    color: #FFDE59;
+}
+
+.post-manager summary {
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.post-manager-bar,
+.edit-banner,
+#manage-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.post-manager-bar {
+    margin: 12px 0;
+}
+
+#manage-status.error {
+    color: #ff8a80;
+}
+
+#manage-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+#manage-list li {
+    padding: 10px 0;
+    border-top: 1px solid rgba(255, 222, 89, 0.3);
+}
+
+.manage-info {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.manage-info small {
+    display: block;
+    opacity: 0.75;
+}
+
+.manage-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.post-manager button,
+.edit-banner button {
+    padding: 4px 10px;
+    font-size: 0.9rem;
+    white-space: nowrap;
+}
+
+.edit-banner span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .editor-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -302,8 +375,13 @@
         grid-template-columns: 1fr;
     }
 
-    #image-list li {
+    #image-list li,
+    #manage-list li {
         flex-wrap: wrap;
+    }
+
+    .manage-info {
+        flex-basis: 100%;
     }
 
     #token-input {
