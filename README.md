@@ -35,7 +35,7 @@ mdposts/<project>/*.md  ──push──▶  GitHub Actions  ──▶  Python �
 │   │   ├── update-all-projects.py   #   md → 포스트/프로젝트 HTML + JSON
 │   │   └── update-home-page.py      #   홈 / Projects / About 페이지
 │   ├── js/                   # [소스] hamburger, set-current, toc, project-posts,
-│   │                         #        auth, write, editor, post-lib, publisher, vendor/marked
+│   │                         #        auth, write, editor, post-lib, publisher, md-toolbar, vendor/marked
 │   ├── css/                  # [소스] 스타일 (list-style.css: 홈·Projects·프로젝트 페이지의 목록형/탭 공통)
 │   └── image/                # [소스] 이미지 — common(로고·아이콘) / home / about / blog/<주제>
 ├── json/
@@ -58,7 +58,7 @@ mdposts/<project>/*.md  ──push──▶  GitHub Actions  ──▶  Python �
 
 0. **빈 블로그에서 시작**하면 프로젝트가 없으므로 프로젝트 선택에서 "새 프로젝트"의 slug·이름·설명을 입력하며 첫 글을 올립니다.
 1. 저장소 한정 Fine-grained 토큰(Contents: Read and write)을 입력해 검증합니다. 토큰은 탭이 열려 있는 동안만 보관됩니다.
-2. 프로젝트·제목·날짜·slug(기본 `YYYYMMDDNN` 자동 제안)·태그·요약·본문을 입력하고, 이미지를 올려 본문에 삽입하거나 대표 이미지로 선택합니다.
+2. 프로젝트·제목·날짜·slug(기본 `YYYYMMDDNN` 자동 제안)·태그·요약·본문을 입력하고, 이미지를 올려 본문에 삽입하거나 대표 이미지로 선택합니다. 본문 위 도구줄로 제목·링크·이미지·표 등의 문법을 넣을 수 있습니다.
 3. 게시하면 글과 이미지가 `mdposts/<project>/<slug>/` 에 **한 커밋**으로 올라가고, Actions가 빌드·배포합니다(1~2분).
 4. 이미 올린 글은 "기존 글 수정·삭제"를 펼쳐 고르거나 지웁니다. slug·프로젝트를 바꾸면 글 주소가 바뀌고 이전 주소는 없어집니다. 삭제하면 첨부 이미지도 함께 지워집니다.
 

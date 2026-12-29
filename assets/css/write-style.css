@@ -231,6 +231,34 @@
     font-family: monospace;
 }
 
+/* 본문 작성 도구줄 */
+.body-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.md-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.write-section .md-toolbar button {
+    min-width: 36px;
+    padding: 4px 8px;
+    background-color: #2b2b2b;
+    color: #FFDE59;
+    border-width: 1px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+}
+
+.write-section .md-toolbar button:hover {
+    background-color: #FFDE59;
+    color: #343434;
+}
+
 .field-row {
     display: grid;
     grid-template-columns: 1fr 1fr;

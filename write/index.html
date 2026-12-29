@@ -134,9 +134,27 @@
                             <input type="text" id="field-cover-path" placeholder="/assets/image/example.png" hidden>
                         </fieldset>
 
-                        <label>본문 (Markdown)
+                        <div class="body-field">
+                            <label for="field-body">본문 (Markdown)</label>
+                            <div class="md-toolbar" id="md-toolbar" role="group" aria-label="본문 서식">
+                                <button type="button" data-md="h1" title="제목 1 (목차에는 나오지 않음)" aria-label="제목 1 (목차에는 나오지 않음)">H1</button>
+                                <button type="button" data-md="h2" title="제목 2" aria-label="제목 2">H2</button>
+                                <button type="button" data-md="h3" title="제목 3" aria-label="제목 3">H3</button>
+                                <button type="button" data-md="bold" title="굵게" aria-label="굵게"><b>B</b></button>
+                                <button type="button" data-md="italic" title="기울임" aria-label="기울임"><i>I</i></button>
+                                <button type="button" data-md="link" title="링크" aria-label="링크">링크</button>
+                                <button type="button" id="body-image-button" title="이미지를 올려 커서 위치에 삽입" aria-label="이미지 삽입">이미지</button>
+                                <button type="button" data-md="ul" title="목록" aria-label="목록">목록</button>
+                                <button type="button" data-md="ol" title="번호 목록" aria-label="번호 목록">번호</button>
+                                <button type="button" data-md="quote" title="인용" aria-label="인용">인용</button>
+                                <button type="button" data-md="code" title="인라인 코드" aria-label="인라인 코드">코드</button>
+                                <button type="button" data-md="codeblock" title="코드 블록" aria-label="코드 블록">코드 블록</button>
+                                <button type="button" data-md="table" title="표" aria-label="표">표</button>
+                                <button type="button" data-md="hr" title="구분선" aria-label="구분선">구분선</button>
+                            </div>
+                            <input type="file" id="body-image-input" accept=".jpg,.jpeg,.png,.gif,.webp" multiple hidden>
                             <textarea id="field-body" rows="18" required></textarea>
-                        </label>
+                        </div>
 
                         <ul id="validation-messages" class="validation"></ul>
                         <div class="publish-row">
@@ -179,6 +197,7 @@
     <script src="/assets/js/auth.js"></script>
     <script src="/assets/js/post-lib.js"></script>
     <script src="/assets/js/publisher.js"></script>
+    <script src="/assets/js/md-toolbar.js"></script>
     <script src="/assets/js/editor.js"></script>
     <script src="/assets/js/write.js"></script>
 </body>

@@ -95,8 +95,10 @@ const Editor = (() => {
         });
     }
 
+    // 이미지를 목록에 추가하고, 추가된 이름을 돌려준다
     async function addImages(fileList) {
         const messages = [];
+        const added = [];
         for (const file of fileList) {
             const error = PostLib.validateImageFile(file.name, file.size);
             if (error) {
@@ -105,12 +107,14 @@ const Editor = (() => {
             }
             const name = PostLib.sanitizeFilename(file.name, images.map(image => image.name));
             images.push({ name, file, dataUrl: await readAsDataUrl(file) });
+            added.push(name);
         }
         el.imageInput.value = '';
         dirty = true;
         renderImages();
         if (messages.length > 0) showMessages(messages, []);
         schedulePreview();
+        return added;
     }
 
     function removeImage(name) {
@@ -120,14 +124,8 @@ const Editor = (() => {
         schedulePreview();
     }
 
-    function insertAtCursor(textarea, text) {
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        textarea.value = textarea.value.slice(0, start) + text + textarea.value.slice(end);
-        textarea.selectionStart = textarea.selectionEnd = start + text.length;
-        textarea.focus();
-        dirty = true;
-        schedulePreview();
+    function insertImages(names) {
+        MdToolbar.insert(el.body, names.map(name => `![${name}](${name})`).join('\n\n'));
     }
 
     function renderImages() {
@@ -145,7 +143,7 @@ const Editor = (() => {
             const insert = document.createElement('button');
             insert.type = 'button';
             insert.textContent = '본문에 삽입';
-            insert.addEventListener('click', () => insertAtCursor(el.body, `![${image.name}](${image.name})`));
+            insert.addEventListener('click', () => insertImages([image.name]));
 
             const remove = document.createElement('button');
             remove.type = 'button';
@@ -617,6 +615,14 @@ const Editor = (() => {
         el.form.addEventListener('input', () => { dirty = true; });
         [el.title, el.body].forEach(input => input.addEventListener('input', schedulePreview));
         el.imageInput.addEventListener('change', () => addImages(Array.from(el.imageInput.files)));
+        MdToolbar.init($('md-toolbar'), el.body);
+        const bodyImageInput = $('body-image-input');
+        $('body-image-button').addEventListener('click', () => bodyImageInput.click());
+        bodyImageInput.addEventListener('change', async () => {
+            const names = await addImages(Array.from(bodyImageInput.files));
+            bodyImageInput.value = '';
+            if (names.length > 0) insertImages(names);
+        });
         el.form.addEventListener('submit', onSubmit);
 
         window.addEventListener('beforeunload', (e) => {
