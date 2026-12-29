@@ -1,4 +1,4 @@
-// 글 작성 UI: 폼, 이미지(브라우저 메모리 보관), 미리보기, 게시
+// 글 작성 UI: 폼, 이미지(브라우저 메모리 보관), 미리보기, 게시, 기존 글 수정·삭제
 
 const Editor = (() => {
     const CUSTOM_COVER = '__custom__';
@@ -15,9 +15,13 @@ const Editor = (() => {
 
     let initialized = false;
     let projectsData = [];
-    let images = [];          // { name, file, dataUrl }
+    let metadata = [];        // 마지막 빌드의 프로젝트·글 정보 (projects-metadata.json)
+    let posts = [];           // 저장소의 기존 글 { path, sha, project, slug, title, date }
+    let postInfo = {};        // 빌드 정보에 없는 글의 원문 정보 (blob sha → { slug, title, date, projectTitle })
+    let images = [];          // 새 이미지 { name, file, dataUrl }, 기존 이미지 { name, sha, dataUrl }
+    let editing = null;       // 수정 중인 글 { path, sha, project, slug, title, projectInfo, extraLines, files }
     let slugEdited = false;   // 사용자가 slug를 직접 수정했는지
-    let published = false;
+    let dirty = false;        // 게시하지 않은 입력이 있는지
     let previewTimer = null;
 
     const el = {};
@@ -31,11 +35,12 @@ const Editor = (() => {
     async function loadProjects() {
         try {
             const res = await fetch('/json/projects-metadata.json', { cache: 'no-cache' });
-            projectsData = res.ok ? await res.json() : [];
+            metadata = res.ok ? await res.json() : [];
         } catch (e) {
-            projectsData = [];
+            metadata = [];
         }
 
+        projectsData = metadata;
         renderProjectOptions();
     }
 
@@ -54,7 +59,8 @@ const Editor = (() => {
         create.textContent = '+ 새 프로젝트 만들기';
         el.project.appendChild(create);
 
-        el.project.value = selected || (projectsData.length > 0 ? projectsData[0].config.slug : NEW_PROJECT);
+        const known = projectsData.some(p => p.config.slug === selected);
+        el.project.value = known ? selected : (projectsData.length > 0 ? projectsData[0].config.slug : NEW_PROJECT);
         updateNewProjectBox();
     }
 
@@ -68,7 +74,9 @@ const Editor = (() => {
 
     function existingSlugs(project) {
         const data = projectsData.find(p => p.config.slug === project);
-        return data ? data.posts.map(post => post.slug) : [];
+        const slugs = data ? data.posts.map(post => post.slug) : [];
+        // 수정 중인 글 자신의 slug는 중복이 아니다
+        return editing && editing.project === project ? slugs.filter(slug => slug !== editing.slug) : slugs;
     }
 
     function refreshSlugSuggestion() {
@@ -99,6 +107,7 @@ const Editor = (() => {
             images.push({ name, file, dataUrl: await readAsDataUrl(file) });
         }
         el.imageInput.value = '';
+        dirty = true;
         renderImages();
         if (messages.length > 0) showMessages(messages, []);
         schedulePreview();
@@ -106,6 +115,7 @@ const Editor = (() => {
 
     function removeImage(name) {
         images = images.filter(image => image.name !== name);
+        dirty = true;
         renderImages();
         schedulePreview();
     }
@@ -116,6 +126,7 @@ const Editor = (() => {
         textarea.value = textarea.value.slice(0, start) + text + textarea.value.slice(end);
         textarea.selectionStart = textarea.selectionEnd = start + text.length;
         textarea.focus();
+        dirty = true;
         schedulePreview();
     }
 
@@ -176,6 +187,9 @@ const Editor = (() => {
             newProject: creating
                 ? { title: el.newProjectTitle.value, description: el.newProjectDescription.value }
                 : null,
+            // 프로젝트를 옮기면 이전 프로젝트의 이름·설명은 가져가지 않는다
+            projectInfo: editing && editing.project === el.project.value ? editing.projectInfo : null,
+            extraLines: editing ? editing.extraLines : [],
             title: el.title.value,
             date: el.date.value,
             slug: el.slug.value.trim(),
@@ -253,11 +267,15 @@ const Editor = (() => {
         el.status.classList.toggle('error', Boolean(isError));
     }
 
+    // 폼을 비우고 새 글 작성 상태로 되돌린다
     function resetForm() {
+        const project = el.project.value;
         el.form.reset();
-        renderProjectOptions(el.project.value);
+        renderProjectOptions(project);
         images = [];
         slugEdited = false;
+        dirty = false;
+        setEditing(null);
         el.date.value = PostLib.formatDate(new Date());
         renderImages();
         refreshSlugSuggestion();
@@ -273,51 +291,290 @@ const Editor = (() => {
         showMessages(errors, warnings);
         if (errors.length > 0) return;
 
-        el.publish.disabled = true;
+        const target = editing;
+        const moved = target && (target.project !== post.project || target.slug !== post.slug);
+        if (moved && !confirm(`글 주소가 바뀝니다. 이전 주소로는 더 이상 접속할 수 없습니다.\n\n` +
+            `${PostLib.postUrl(target.project, target.slug)}\n→ ${PostLib.postUrl(post.project, post.slug)}`)) return;
+
+        setBusy(true);
         try {
-            const result = await Publisher.create().publish({
+            const payload = {
                 project: post.project,
                 isNewProject: Boolean(post.newProject),
                 slug: post.slug,
                 title: post.title.trim(),
                 markdown: PostLib.buildMarkdown(post),
-                images: await Promise.all(images.map(async image => ({
-                    name: image.name,
-                    base64: await toBase64(image.file)
-                })))
-            }, text => setStatus(text, false));
+                images: await Promise.all(images.map(async image => (image.sha
+                    ? { name: image.name, sha: image.sha }
+                    : { name: image.name, base64: await toBase64(image.file) })))
+            };
+            const onProgress = text => setStatus(text, false);
+            const publisher = Publisher.create();
+            const result = target
+                ? await publisher.update(payload, target, onProgress)
+                : await publisher.publish(payload, onProgress);
 
-            published = true;
             const url = PostLib.postUrl(post.project, post.slug);
-            const created = post.newProject ? post : null;
-            if (created) {
-                // 빌드 전이라도 다음 글에서 같은 프로젝트를 고를 수 있도록 목록에 추가
-                projectsData.push({
-                    config: { slug: created.project, title: created.newProject.title.trim() },
-                    posts: [{ slug: created.slug }]
-                });
+            // 빌드 전이라도 다음 글에서 같은 프로젝트를 고르고 slug 중복을 알 수 있도록 목록에 추가
+            const known = projectsData.find(p => p.config.slug === post.project);
+            if (known) {
+                known.posts.push({ slug: post.slug });
             } else {
-                const data = projectsData.find(p => p.config.slug === post.project);
-                if (data) data.posts.push({ slug: post.slug });
+                projectsData.push({
+                    config: { slug: post.project, title: post.newProject.title.trim() },
+                    posts: [{ slug: post.slug }]
+                });
             }
             resetForm();
-            if (created) {
-                renderProjectOptions(created.project);
-                refreshSlugSuggestion();
-            }
+            await refreshAfterCommit(result.treeSha, [target && target.path, PostLib.postRepoPath(post.project, post.slug)]);
+            renderProjectOptions(post.project);
+            refreshSlugSuggestion();
             showMessages([], []);
-            setStatus(`게시했습니다. 빌드·배포 후(보통 1~2분) ${url} 에 반영됩니다.`, false);
+            setStatus(`${target ? '수정' : '게시'}했습니다. 빌드·배포 후(보통 1~2분) ${url} 에 반영됩니다.`, false);
             console.info('Published:', result.commitUrl);
         } catch (e) {
-            const message = e instanceof Publisher.PublishError ? e.message : '게시 중 오류가 발생했습니다.';
-            setStatus(message, true);
+            setStatus(errorMessage(e, '게시 중 오류가 발생했습니다.'), true);
         } finally {
-            el.publish.disabled = false;
+            setBusy(false);
         }
     }
 
-    function hasUnsavedWork() {
-        return !published && (images.length > 0 || el.title.value.trim() !== '' || el.body.value.trim() !== '');
+    function errorMessage(e, fallback) {
+        return e instanceof Publisher.PublishError ? e.message : fallback;
+    }
+
+    // 저장소에 쓰거나 글을 불러오는 동안 다른 동작을 막는다
+    function setBusy(busy) {
+        el.publish.disabled = busy;
+        el.editCancel.disabled = busy;
+        el.manager.querySelectorAll('button').forEach(button => { button.disabled = busy; });
+    }
+
+    // ---------- 기존 글 수정·삭제 ----------
+
+    function setManageStatus(text, isError) {
+        el.manageStatus.textContent = text;
+        el.manageStatus.classList.toggle('error', Boolean(isError));
+    }
+
+    function setEditing(post) {
+        editing = post;
+        el.editBanner.hidden = !post;
+        el.editTitle.textContent = post ? post.title : '';
+        el.publish.textContent = post ? '수정 게시' : '게시';
+    }
+
+    // 저장소의 실제 파일로 글 목록을 만든다. 제목 등은 빌드 정보를 쓰고, 아직 빌드되지 않은 글만 원문을 읽는다.
+    async function loadPosts(treeSha) {
+        const publisher = Publisher.create();
+        const files = await publisher.listFiles(treeSha);
+        const built = new Map();
+        metadata.forEach(({ posts: list }) => list.forEach(post => {
+            if (post.source_path) built.set(post.source_path, post);
+        }));
+
+        posts = await Promise.all(files.filter(file => /^mdposts\/[^/]+\/.+\.md$/.test(file.path)).map(async file => {
+            let info = built.get(file.path) || postInfo[file.sha];
+            if (!info) {
+                try {
+                    const parsed = PostLib.parseMarkdown(await publisher.readText(file.sha));
+                    info = { ...parsed, project_title: parsed.projectInfo ? parsed.projectInfo.title : '' };
+                } catch (e) {
+                    if (e instanceof Publisher.PublishError) throw e;
+                    info = {};
+                }
+                postInfo[file.sha] = info;
+            }
+            return {
+                path: file.path,
+                sha: file.sha,
+                project: file.path.split('/')[1],
+                slug: PostLib.normalizeSlug(String(info.slug || '')),
+                title: String(info.title || file.path),
+                date: String(info.date || ''),
+                projectTitle: info.project_title || ''
+            };
+        }));
+        posts.sort((a, b) => b.date.localeCompare(a.date) || b.slug.localeCompare(a.slug));
+        rebuildProjects();
+        renderPosts();
+    }
+
+    // 프로젝트 목록도 저장소 기준으로 맞춘다 (글이 모두 사라진 프로젝트 제외, 아직 빌드되지 않은 프로젝트 추가)
+    function rebuildProjects() {
+        const selected = el.project.value;
+        const projects = metadata.filter(({ config, posts: list }) =>
+            list.length === 0 || posts.some(post => post.project === config.slug)).map(({ config }) => config);
+        posts.forEach(post => {
+            if (projects.some(config => config.slug === post.project)) return;
+            const titled = posts.find(item => item.project === post.project && item.projectTitle);
+            projects.push({ slug: post.project, title: titled ? titled.projectTitle : post.project });
+        });
+        projectsData = projects.map(config => ({ config, posts: posts.filter(post => post.project === config.slug) }));
+
+        // 새 프로젝트를 입력하던 중이면 선택을 유지한다
+        renderProjectOptions(selected);
+        if (selected === NEW_PROJECT && dirty) el.project.value = NEW_PROJECT;
+        updateNewProjectBox();
+        refreshSlugSuggestion();
+    }
+
+    function renderPosts() {
+        el.manageList.innerHTML = '';
+        posts.forEach(post => {
+            const item = document.createElement('li');
+
+            const info = document.createElement('div');
+            info.className = 'manage-info';
+            info.textContent = post.title;
+            const detail = document.createElement('small');
+            const project = projectsData.find(p => p.config.slug === post.project);
+            detail.textContent = [project && project.config.title, post.date, post.slug].filter(Boolean).join(' · ');
+            info.appendChild(detail);
+
+            const actions = document.createElement('div');
+            actions.className = 'manage-actions';
+            [['수정', startEdit], ['삭제', deletePost]].forEach(([text, handler]) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = text;
+                button.setAttribute('aria-label', `${post.title} ${text}`);
+                button.addEventListener('click', () => handler(post));
+                actions.appendChild(button);
+            });
+
+            item.append(info, actions);
+            el.manageList.appendChild(item);
+        });
+        setManageStatus(posts.length > 0 ? `글 ${posts.length}개` : '글이 없습니다.', false);
+    }
+
+    async function refreshPosts() {
+        setBusy(true);
+        setManageStatus('글 목록을 불러오는 중...', false);
+        try {
+            await loadPosts();
+        } catch (e) {
+            setManageStatus(errorMessage(e, '글 목록을 불러오지 못했습니다.'), true);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    // 커밋 직후의 목록 갱신. 바뀐 글은 빌드 정보가 낡았으므로 원문을 읽게 한다.
+    // 커밋은 이미 성공했으므로 목록을 못 읽어도 게시 실패로 다루지 않는다.
+    async function refreshAfterCommit(treeSha, changedPaths) {
+        metadata.forEach(project => {
+            project.posts = project.posts.map(post => (changedPaths.includes(post.source_path)
+                ? { ...post, source_path: null } : post));
+        });
+        try {
+            await loadPosts(treeSha);
+        } catch (e) {
+            setManageStatus('글 목록을 갱신하지 못했습니다. 새로고침을 눌러 주세요.', true);
+        }
+    }
+
+    function confirmDiscard() {
+        return !dirty || confirm('게시하지 않은 내용이 사라집니다. 계속할까요?');
+    }
+
+    function mimeType(name) {
+        const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+        return `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+    }
+
+    // 최신 원문과 파일 목록을 읽는다
+    async function readPost(post) {
+        const publisher = Publisher.create();
+        const files = await publisher.listFiles();
+        const current = files.find(file => file.path === post.path);
+        if (!current) throw new Publisher.PublishError('이 글은 이미 삭제되었거나 옮겨졌습니다. 목록을 새로고침하세요.');
+        const text = await publisher.readText(current.sha);
+        return { publisher, text, sha: current.sha, files: Publisher.postFiles(files, post.path) };
+    }
+
+    async function startEdit(post) {
+        if (!confirmDiscard()) return;
+        setBusy(true);
+        setManageStatus('글을 불러오는 중...', false);
+        try {
+            const { publisher, text, sha, files } = await readPost(post);
+            let parsed;
+            try {
+                parsed = PostLib.parseMarkdown(text);
+            } catch (e) {
+                throw new Publisher.PublishError(`${e.message} 이 글은 GitHub에서 직접 수정하세요.`);
+            }
+            const dir = post.path.slice(0, post.path.lastIndexOf('/') + 1);
+            const loaded = await Promise.all(files.filter(file => file.path !== post.path).map(async file => {
+                const name = file.path.slice(dir.length);
+                return { name, sha: file.sha, dataUrl: `data:${mimeType(name)};base64,${await publisher.readBase64(file.sha)}` };
+            }));
+
+            resetForm();
+            setEditing({
+                path: post.path, sha, project: post.project, slug: parsed.slug, title: parsed.title,
+                projectInfo: parsed.projectInfo, extraLines: parsed.extraLines, files
+            });
+            slugEdited = true;
+            images = loaded;
+            renderProjectOptions(post.project);
+            el.title.value = parsed.title;
+            el.date.value = parsed.date;
+            el.slug.value = parsed.slug;
+            el.tags.value = parsed.tags.join(', ');
+            el.excerpt.value = parsed.excerpt;
+            el.body.value = parsed.body;
+            renderImages();
+            const uploaded = images.some(image => image.name === parsed.mainImage);
+            el.cover.value = uploaded || !parsed.mainImage ? parsed.mainImage : CUSTOM_COVER;
+            el.coverPath.value = uploaded ? '' : parsed.mainImage;
+            el.coverPath.hidden = el.cover.value !== CUSTOM_COVER;
+            showMessages([], []);
+            setStatus('', false);
+            setManageStatus(`글 ${posts.length}개`, false);
+            updatePreview();
+            el.manager.open = false;
+            el.editBanner.scrollIntoView({ block: 'start' });
+        } catch (e) {
+            setManageStatus(errorMessage(e, '글을 불러오지 못했습니다.'), true);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    function cancelEdit() {
+        if (!confirmDiscard()) return;
+        resetForm();
+        showMessages([], []);
+        setStatus('', false);
+    }
+
+    async function deletePost(post) {
+        if (!confirm(`"${post.title}" 글을 삭제할까요?\n글과 첨부 이미지가 함께 삭제됩니다.`)) return;
+        setBusy(true);
+        setManageStatus('삭제하는 중...', false);
+        try {
+            // 목록을 연 뒤 바뀐 글은 지우지 않도록 목록 시점의 sha를 그대로 넘긴다
+            const text = await Publisher.create().readText(post.sha);
+            let projectInfo = null;
+            try {
+                projectInfo = PostLib.readProjectInfo(text);
+            } catch (e) {
+                // 남은 글에 넘길 프로젝트 이름을 알 수 없으므로 중단한다
+                throw new Publisher.PublishError(`${e.message} 이 글은 GitHub에서 직접 삭제하세요.`);
+            }
+            const result = await Publisher.create().remove({ ...post, projectInfo }, message => setManageStatus(message, false));
+            if (editing && editing.path === post.path) resetForm();
+            await refreshAfterCommit(result.treeSha, [post.path]);
+            setManageStatus(`"${post.title}" 글을 삭제했습니다. 빌드·배포 후(보통 1~2분) 사이트에서 사라집니다.`, false);
+            console.info('Deleted:', result.commitUrl);
+        } catch (e) {
+            setManageStatus(errorMessage(e, '삭제 중 오류가 발생했습니다.'), true);
+        } finally {
+            setBusy(false);
+        }
     }
 
     // ---------- 초기화 ----------
@@ -335,7 +592,10 @@ const Editor = (() => {
             imageInput: $('image-input'), imageList: $('image-list'),
             cover: $('field-cover'), coverPath: $('field-cover-path'),
             messages: $('validation-messages'), publish: $('publish-button'),
-            status: $('publish-status'), preview: $('preview-frame')
+            status: $('publish-status'), preview: $('preview-frame'),
+            manager: $('post-manager'), manageList: $('manage-list'),
+            manageStatus: $('manage-status'), manageRefresh: $('manage-refresh'),
+            editBanner: $('edit-banner'), editTitle: $('edit-title'), editCancel: $('edit-cancel')
         });
 
         await loadProjects();
@@ -354,19 +614,21 @@ const Editor = (() => {
             el.coverPath.hidden = el.cover.value !== CUSTOM_COVER;
             schedulePreview();
         });
-        [el.title, el.body].forEach(input => input.addEventListener('input', () => {
-            published = false;
-            schedulePreview();
-        }));
+        el.form.addEventListener('input', () => { dirty = true; });
+        [el.title, el.body].forEach(input => input.addEventListener('input', schedulePreview));
         el.imageInput.addEventListener('change', () => addImages(Array.from(el.imageInput.files)));
         el.form.addEventListener('submit', onSubmit);
 
         window.addEventListener('beforeunload', (e) => {
-            if (hasUnsavedWork()) {
+            if (dirty) {
                 e.preventDefault();
                 e.returnValue = '';
             }
         });
+
+        el.manageRefresh.addEventListener('click', refreshPosts);
+        el.editCancel.addEventListener('click', cancelEdit);
+        await refreshPosts();
     }
 
     return { init };

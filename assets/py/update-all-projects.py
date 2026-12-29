@@ -203,6 +203,7 @@ def process_project_posts(project_config):
         metadata['category'] = project_config['slug']
         metadata['category_title'] = project_config['title']
         metadata['preview'] = make_preview(html_content)
+        metadata['source_path'] = md_file.replace(os.sep, '/')  # 작성 툴이 원본 파일과 글 정보를 연결하는 데 쓴다
 
         post_slug = create_slug(metadata['slug'])
         if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', post_slug):
@@ -226,6 +227,17 @@ def process_project_posts(project_config):
     return posts_metadata
 
 
+def remove_stale_posts(project_config, posts_metadata):
+    """삭제되었거나 slug·프로젝트가 바뀐 글의 이전 출력 폴더를 제거"""
+    output_dir = project_config['output_dir']
+    current = {create_slug(post['slug']) for post in posts_metadata}
+    for name in os.listdir(output_dir):
+        path = os.path.join(output_dir, name)
+        if os.path.isdir(path) and name not in current:
+            shutil.rmtree(path)
+            print(f"Removed stale post output: {path}")
+
+
 def main():
     projects = load_projects_config()
     cleanup_old_projects(projects)
@@ -237,6 +249,7 @@ def main():
         posts_metadata = process_project_posts(project)
         config.write_json(posts_json_path(project['slug']), posts_metadata)
         render_project_listing(project, posts_metadata)
+        remove_stale_posts(project, posts_metadata)
 
         all_projects_data.append({'config': project, 'posts': posts_metadata})
 

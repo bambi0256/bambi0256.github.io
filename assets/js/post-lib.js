@@ -139,6 +139,14 @@ const PostLib = (() => {
         return { errors, warnings };
     }
 
+    function projectInfoLines(info) {
+        const lines = [`project_title: ${JSON.stringify(info.title.trim())}`];
+        if (info.description.trim()) {
+            lines.push(`project_description: ${JSON.stringify(info.description.trim())}`);
+        }
+        return lines;
+    }
+
     // Front Matter + 본문. JSON 문자열은 YAML 큰따옴표 문자열로도 유효하다.
     function buildMarkdown(post) {
         const lines = [
@@ -151,14 +159,135 @@ const PostLib = (() => {
             `excerpt: ${JSON.stringify(post.excerpt.trim())}`
         ];
         // 새 프로젝트의 첫 글에는 프로젝트 이름·설명을 함께 기록한다 (빌드가 이 값으로 프로젝트를 만든다)
-        if (post.newProject) {
-            lines.push(`project_title: ${JSON.stringify(post.newProject.title.trim())}`);
-            if (post.newProject.description.trim()) {
-                lines.push(`project_description: ${JSON.stringify(post.newProject.description.trim())}`);
-            }
-        }
+        // 수정하는 글이 이미 갖고 있던 프로젝트 정보(projectInfo)와 그 밖의 항목(extraLines)은 그대로 유지한다
+        const projectInfo = post.newProject || post.projectInfo;
+        if (projectInfo) lines.push(...projectInfoLines(projectInfo));
+        lines.push(...(post.extraLines || []));
         lines.push('---', '', post.body.replace(/\r\n/g, '\n').trim(), '');
         return lines.join('\n');
+    }
+
+    // ---------- 기존 글 읽기 ----------
+
+    const FRONT_MATTER_PATTERN = /^\uFEFF?\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+    const FORM_KEYS = ['title', 'date', 'slug', 'main_image', 'tags', 'excerpt', 'project_title', 'project_description'];
+
+    // YAML 한 줄 값 → 문자열. 해석할 수 없는 문법은 잘못 저장하지 않도록 예외로 처리한다.
+    function parseScalar(raw, key) {
+        const text = raw.trim();
+        const unsupported = () => new Error(`Front Matter의 ${key} 값을 해석할 수 없습니다.`);
+        if (text.startsWith('"')) {
+            const match = text.match(/^("(?:[^"\\]|\\.)*")\s*(?:#.*)?$/);
+            if (!match) throw unsupported();
+            try {
+                return JSON.parse(match[1]);
+            } catch (e) {
+                throw unsupported();
+            }
+        }
+        if (text.startsWith("'")) {
+            const match = text.match(/^'((?:[^']|'')*)'\s*(?:#.*)?$/);
+            if (!match) throw unsupported();
+            return match[1].replace(/''/g, "'");
+        }
+        if (/^[|>&*!{[%@`]/.test(text)) throw unsupported();
+        const plain = text.replace(/(^|\s)#.*$/, '').trim();
+        return plain === '~' || plain === 'null' ? '' : plain;
+    }
+
+    // [a, "b"] 또는 '- a' 목록 → 배열
+    function parseList(raw, items, key) {
+        if (items.length > 0) {
+            return items.map(line => {
+                const match = line.match(/^\s*-\s+(.*)$/);
+                if (!match) throw new Error(`Front Matter의 ${key} 값을 해석할 수 없습니다.`);
+                return parseScalar(match[1], key);
+            });
+        }
+        const text = raw.trim();
+        const flow = text.match(/^\[(.*)\]\s*(?:#.*)?$/);
+        if (!flow) {
+            const value = parseScalar(text, key);
+            return value ? [value] : [];
+        }
+        const tokens = flow[1].match(/\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+)\s*/g) || [];
+        return tokens.map(token => parseScalar(token, key)).filter(value => value !== '');
+    }
+
+    // 글 원문 → { title, date, slug, mainImage, tags, excerpt, projectInfo, extraLines, body }
+    function parseMarkdown(text) {
+        const match = text.match(FRONT_MATTER_PATTERN);
+        if (!match) throw new Error('Front Matter를 찾을 수 없습니다.');
+
+        // 최상위 키마다 값과 이어지는 줄을 묶는다
+        const blocks = [];
+        match[1].split(/\r?\n/).forEach(line => {
+            const head = line.match(/^([A-Za-z_][\w-]*)\s*:(?:\s+(.*))?$/);
+            if (head) {
+                blocks.push({ key: head[1], raw: head[2] || '', rest: [], lines: [line] });
+            } else if (blocks.length > 0 && !/^#/.test(line)) {
+                const block = blocks[blocks.length - 1];
+                block.lines.push(line);
+                if (line.trim()) block.rest.push(line);
+            } else {
+                blocks.push({ key: null, raw: '', rest: [], lines: [line] });
+            }
+        });
+
+        const values = {};
+        const extraLines = [];
+        blocks.forEach(block => {
+            if (!FORM_KEYS.includes(block.key)) {
+                extraLines.push(...block.lines);
+            } else if (block.key === 'tags') {
+                values.tags = parseList(block.raw, block.rest, block.key);
+            } else if (block.rest.length > 0) {
+                throw new Error(`Front Matter의 ${block.key} 값을 해석할 수 없습니다.`);
+            } else {
+                values[block.key] = parseScalar(block.raw, block.key);
+            }
+        });
+
+        return {
+            title: values.title || '',
+            date: values.date || '',
+            slug: normalizeSlug(values.slug || ''),
+            mainImage: values.main_image || '',
+            tags: values.tags || [],
+            excerpt: values.excerpt || '',
+            projectInfo: values.project_title
+                ? { title: values.project_title, description: values.project_description || '' }
+                : null,
+            extraLines: extraLines.filter(line => line.trim()),
+            body: text.slice(match[0].length).replace(/\r\n/g, '\n').trim()
+        };
+    }
+
+    // 빌드(create_slug)와 같은 규칙
+    function normalizeSlug(slug) {
+        return slug.trim().toLowerCase().replace(/ /g, '-').replace(/%20/g, '-');
+    }
+
+    function hasProjectInfo(text) {
+        const match = text.match(FRONT_MATTER_PATTERN);
+        return Boolean(match) && /^project_title\s*:/m.test(match[1]);
+    }
+
+    // 프로젝트 정보만 읽는다 (다른 항목은 해석할 수 없어도 된다). 없으면 null
+    function readProjectInfo(text) {
+        if (!hasProjectInfo(text)) return null;
+        const frontMatter = text.match(FRONT_MATTER_PATTERN)[1];
+        const read = key => {
+            const match = frontMatter.match(new RegExp(`^${key}\\s*:(.*)$`, 'm'));
+            return match ? parseScalar(match[1], key) : '';
+        };
+        return { title: read('project_title'), description: read('project_description') };
+    }
+
+    // 프로젝트 정보를 다른 글의 Front Matter 맨 위에 넣는다. Front Matter가 없으면 null
+    function addProjectInfo(text, info) {
+        if (!FRONT_MATTER_PATTERN.test(text)) return null;
+        return text.replace(/^(\uFEFF?\s*---[ \t]*\r?\n)/, head => head + projectInfoLines(info).join('\n') + '\n');
     }
 
     // 게시 후 접근 경로
@@ -181,6 +310,7 @@ const PostLib = (() => {
         sanitizeFilename, validateImageFile,
         extractImageRefs, isRelativePath,
         validatePost, buildMarkdown,
+        parseMarkdown, normalizeSlug, hasProjectInfo, readProjectInfo, addProjectInfo,
         postUrl, postRepoPath, imageRepoPath
     };
 })();
