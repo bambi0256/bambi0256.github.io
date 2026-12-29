@@ -1,11 +1,12 @@
 ---
-title: "Prevent the Big Crunch 출시"
+title: "Prevent the Big Crunch"
 date: "2026-12-29"
 slug: "2026122901"
 main_image: "main_capsule.png"
 tags: ["게임 개발","게임 출시"]
 excerpt: "블랙홀 우주론 기반 인크리멘탈 게임"
-project_title: "Prevent the Big Crunch"
+project_title: "Steam"
+project_description: "Steam에 출시한 게임들"
 ---
 
 ### 제작 배경
